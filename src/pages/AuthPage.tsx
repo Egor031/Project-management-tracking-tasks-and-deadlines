@@ -16,12 +16,12 @@ export default function AuthPage() {
 
   const validateEmail = (e: string) => e.includes("@");
 
-  const switchToRegisterIfNeeded = async () => {
-    // Если пользователь вводит email, которого нет — предложим регистрацию
-    if (!validateEmail(email)) return;
-    const exists = await checkEmailExists(email);
-    if (!exists) setMode("register");
-  };
+  // const switchToRegisterIfNeeded = async () => {
+  //   // Если пользователь вводит email, которого нет — предложим регистрацию
+  //   if (!validateEmail(email)) return;
+  //   const exists = await checkEmailExists(email);
+  //   if (!exists) setMode("register");
+  // };
 
   const handleSubmit = async (ev: React.FormEvent) => {
     ev.preventDefault();
@@ -84,7 +84,7 @@ export default function AuthPage() {
           <input
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            onBlur={switchToRegisterIfNeeded}
+            // onBlur={switchToRegisterIfNeeded}
             placeholder="you@example.com"
             style={{ width: "100%", padding: 10, borderRadius: 8, border: "1px solid #e2e8f0" }}
           />
