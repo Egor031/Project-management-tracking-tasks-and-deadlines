@@ -1,44 +1,68 @@
-import React, { createContext, useContext, useState, ReactNode, useEffect } from "react";
+// src/context/AuthContext.tsx
+import React, { createContext, useContext, useEffect, useState, ReactNode } from "react";
+import { registerUser, validateCredentials, findUserByEmail } from "../services/authService";
 
-interface User {
+export interface PublicUser {
+  email: string;
   username: string;
 }
 
 interface AuthContextType {
-  user: User | null;
-  login: (username: string) => void;
+  user: PublicUser | null;
+  login: (email: string, password: string) => Promise<void>;
+  register: (email: string, username: string, password: string) => Promise<void>;
   logout: () => void;
-  register: (username: string) => void;
+  checkEmailExists: (email: string) => Promise<boolean>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+const CURRENT_USER_KEY = "current_user";
+
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<PublicUser | null>(null);
 
   useEffect(() => {
-    const storedUser = localStorage.getItem("user");
-    if (storedUser) setUser(JSON.parse(storedUser));
+    try {
+      const raw = localStorage.getItem(CURRENT_USER_KEY);
+      if (raw) {
+        setUser(JSON.parse(raw) as PublicUser);
+      }
+    } catch {
+      // ignore
+    }
   }, []);
 
-  const login = (username: string) => {
-    const newUser = { username };
-    setUser(newUser);
-    localStorage.setItem("user", JSON.stringify(newUser));
+  const login = async (email: string, password: string) => {
+    const valid = await validateCredentials(email, password);
+    if (!valid) {
+      throw new Error("Неправильный email или пароль");
+    }
+    const publicUser: PublicUser = { email: valid.email, username: valid.username };
+    setUser(publicUser);
+    localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(publicUser));
   };
 
-  const register = (username: string) => {
-    // для демо просто логиним — без пароля
-    login(username);
+  const register = async (email: string, username: string, password: string) => {
+    // registerUser выбросит ошибку, если email уже существует
+    const created = await registerUser(email, username, password);
+    const publicUser: PublicUser = { email: created.email, username: created.username };
+    setUser(publicUser);
+    localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(publicUser));
   };
 
   const logout = () => {
     setUser(null);
-    localStorage.removeItem("user");
+    localStorage.removeItem(CURRENT_USER_KEY);
+  };
+
+  const checkEmailExists = async (email: string) => {
+    const u = await findUserByEmail(email);
+    return !!u;
   };
 
   return (
-    <AuthContext.Provider value={{ user, login, logout, register }}>
+    <AuthContext.Provider value={{ user, login, register, logout, checkEmailExists }}>
       {children}
     </AuthContext.Provider>
   );
