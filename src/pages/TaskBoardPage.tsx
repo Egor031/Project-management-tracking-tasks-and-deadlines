@@ -1,5 +1,5 @@
 // src/pages/TaskBoardPage.tsx
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState, useMemo } from "react";
 import { useAuth } from "../context/AuthContext";
 import { Project, getProjectsForUser, createProjectForUser, deleteProjectForUser, findProjectById } from "../services/projectService";
 import {
@@ -19,6 +19,9 @@ const styles: { [k: string]: React.CSSProperties } = {
   header: { height: 64, display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 16px", background: "#0b1220", color: "white", boxShadow: "0 1px 0 rgba(0,0,0,0.06)" },
   toolbarLeft: { display: "flex", alignItems: "center", gap: 12 },
   toolbarRight: { display: "flex", alignItems: "center", gap: 8 },
+  searchInputWrap: { display: "flex", alignItems: "center", gap: 8 },
+  searchInput: { padding: "6px 10px", borderRadius: 6, border: "1px solid #cbd5e1", width: 260, background: "white" },
+  clearBtn: { padding: "6px 8px", borderRadius: 6, border: "none", cursor: "pointer", background: "#f1f5f9" },
   main: { display: "flex", flex: 1, overflow: "hidden" },
   sidebar: { width: 320, minWidth: 220, borderRight: "1px solid #e6e9ee", padding: 16, overflowY: "auto", background: "white" },
   ganttWrap: { flex: 1, padding: 24, overflow: "auto", background: "#f3f7fb", display: "flex", flexDirection: "column", gap: 12 },
@@ -43,8 +46,17 @@ export default function TaskBoardPage() {
   const [taskModalMode, setTaskModalMode] = useState<"create" | "edit">("create");
   const [editingTask, setEditingTask] = useState<GanttTask | null>(null);
 
-  // файл импорта
+  // импорт/экспорт
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // ---- поиск по проектам ----
+  const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  // debounce 300ms
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search.trim()), 300);
+    return () => clearTimeout(t);
+  }, [search]);
 
   useEffect(() => {
     if (!user) return;
@@ -59,13 +71,30 @@ export default function TaskBoardPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
 
+  // filtered projects by debounced search
+  const filteredProjects = useMemo(() => {
+    if (!debouncedSearch) return projects;
+    const q = debouncedSearch.toLowerCase();
+    return projects.filter(p => (p.name ?? "").toLowerCase().includes(q) || (p.description ?? "").toLowerCase().includes(q));
+  }, [projects, debouncedSearch]);
+
+  // if selected project is not in filtered list, pick first filtered
+  useEffect(() => {
+    if (!filteredProjects.length) {
+      setSelectedProjectId(null);
+      return;
+    }
+    if (selectedProjectId && filteredProjects.some(p => p.id === selectedProjectId)) return;
+    setSelectedProjectId(filteredProjects[0].id);
+  }, [filteredProjects, selectedProjectId]);
+
   useEffect(() => {
     if (!selectedProjectId) { setTasks([]); return; }
     const list = getTasksForProject(selectedProjectId);
     setTasks(list);
   }, [selectedProjectId]);
 
-  // PROJECTS
+  // PROJECTS handlers
   const openCreateProject = () => { setPError(null); setPName(""); setPStartDate(new Date().toISOString().slice(0, 10)); setShowCreateProject(true); };
   const handleCreateProject = () => {
     setPError(null);
@@ -76,6 +105,8 @@ export default function TaskBoardPage() {
     setProjects(next);
     setSelectedProjectId(p.id);
     setShowCreateProject(false);
+    // clear search so new project is visible
+    setSearch("");
   };
   const handleSelectProject = (id: string) => setSelectedProjectId(id);
   const handleDeleteProject = (id: string) => {
@@ -87,9 +118,8 @@ export default function TaskBoardPage() {
     if (selectedProjectId === id) setSelectedProjectId(next[0]?.id ?? null);
   };
 
-  // TASKS
+  // TASKS handlers
   const openCreateTask = () => { setTaskModalMode("create"); setEditingTask(null); setShowTaskModal(true); };
-
   const handleSaveTask = async (payload: { title: string; startDate: string; endDate: string; assignees: string[] }) => {
     if (!selectedProjectId) return;
     if (taskModalMode === "create") {
@@ -102,7 +132,6 @@ export default function TaskBoardPage() {
     }
     setShowTaskModal(false);
   };
-
   const handleEditTask = (task: GanttTask) => { setTaskModalMode("edit"); setEditingTask(task); setShowTaskModal(true); };
   const handleDeleteTask = async () => {
     if (!selectedProjectId || !editingTask) return;
@@ -140,10 +169,7 @@ export default function TaskBoardPage() {
       return;
     }
     const projTasks = getTasksForProject(selectedProjectId);
-    const payload = {
-      project: proj,
-      tasks: projTasks
-    };
+    const payload = { project: proj, tasks: projTasks };
     const json = JSON.stringify(payload, null, 2);
     const blob = new Blob([json], { type: "application/json" });
     const filename = `${proj.name.replace(/\s+/g, "_")}_${new Date().toISOString().slice(0,19).replace(/[:T]/g,'-')}.json`;
@@ -157,10 +183,7 @@ export default function TaskBoardPage() {
     URL.revokeObjectURL(url);
   };
 
-  const handleImportClick = () => {
-    // trigger file input
-    fileInputRef.current?.click();
-  };
+  const handleImportClick = () => fileInputRef.current?.click();
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -168,7 +191,6 @@ export default function TaskBoardPage() {
     try {
       const text = await file.text();
       const parsed = JSON.parse(text);
-      // basic validation
       if (!parsed || typeof parsed !== "object" || !parsed.project || !Array.isArray(parsed.tasks)) {
         alert("Неверный формат файла. Ожидается { project, tasks }.");
         e.target.value = "";
@@ -179,31 +201,21 @@ export default function TaskBoardPage() {
         e.target.value = "";
         return;
       }
-      // create new project for this user (preserve name and startDate)
       const importProj = parsed.project as Partial<Project>;
       const newProj = createProjectForUser(user.email, importProj.name ?? "Imported project", importProj.startDate ?? undefined);
-      // create tasks
       const importedTasks = parsed.tasks as any[];
-      // ensure tasks are in proper order if 'order' exists, else keep array order
       const sorted = importedTasks.slice().sort((a,b) => {
         const ao = typeof a.order === "number" ? a.order : 0;
         const bo = typeof b.order === "number" ? b.order : 0;
         return ao - bo;
       });
       sorted.forEach((t, idx) => {
-        // map fields, be tolerant to missing fields
         const title = String(t.title ?? "Untitled task");
-const startDate = String(t.startDate ?? new Date().toISOString().slice(0,10));
-const endDate = String(t.endDate ?? startDate);
-const assignees = Array.isArray(t.assignees)
-  ? t.assignees.map((x: any) => String(x))
-  : (typeof t.assignees === "string"
-      ? t.assignees.split(",").map((s: string) => s.trim()).filter(Boolean)
-      : []);
-createTaskForProject(newProj.id, { title, startDate, endDate, assignees, order: idx });
-
+        const startDate = String(t.startDate ?? new Date().toISOString().slice(0,10));
+        const endDate = String(t.endDate ?? startDate);
+        const assignees = Array.isArray(t.assignees) ? t.assignees.map((x: any) => String(x)) : (typeof t.assignees === "string" ? t.assignees.split(",").map((s: string) => s.trim()).filter(Boolean) : []);
+        createTaskForProject(newProj.id, { title, startDate, endDate, assignees, order: idx });
       });
-      // refresh list of projects and select the newly imported one
       const updated = getProjectsForUser(user.email);
       setProjects(updated);
       setSelectedProjectId(newProj.id);
@@ -212,7 +224,6 @@ createTaskForProject(newProj.id, { title, startDate, endDate, assignees, order: 
       console.error(err);
       alert("Ошибка при импорте файла: " + (err?.message ?? String(err)));
     } finally {
-      // reset input so the same file can be chosen again later
       if (e.target) e.target.value = "";
     }
   };
@@ -225,7 +236,19 @@ createTaskForProject(newProj.id, { title, startDate, endDate, assignees, order: 
       <header style={styles.header}>
         <div style={styles.toolbarLeft}>
           <strong>TaskBoard — Управление проектами</strong>
-          <input placeholder="Поиск по проектам..." style={{ padding: "6px 10px", borderRadius: 6, border: "1px solid #cbd5e1" }} />
+
+          <div style={styles.searchInputWrap}>
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Поиск по проектам..."
+              style={styles.searchInput}
+            />
+            {search ? (
+              <button onClick={() => setSearch("")} title="Очистить" style={styles.clearBtn}>✕</button>
+            ) : null}
+            <div style={{ color: "#cbd5e1", fontSize: 13 }}>{filteredProjects.length} / {projects.length}</div>
+          </div>
         </div>
 
         <div style={styles.toolbarRight}>
@@ -254,12 +277,12 @@ createTaskForProject(newProj.id, { title, startDate, endDate, assignees, order: 
         <aside style={styles.sidebar}>
           <div style={styles.projectHeader}>
             <h3 style={{ margin: 0 }}>Проекты</h3>
-            <small>{projects.length}</small>
+            <small>{filteredProjects.length}</small>
           </div>
 
-          {projects.length === 0 && <div style={{ color: "#64748b", marginTop: 8 }}>У вас пока нет проектов — создайте новый.</div>}
+          {filteredProjects.length === 0 && <div style={{ color: "#64748b", marginTop: 8 }}>Проекты не найдены — измените поисковый запрос или создайте новый проект.</div>}
 
-          {projects.map(p => {
+          {filteredProjects.map(p => {
             const active = p.id === selectedProjectId;
             return (
               <div key={p.id} onClick={() => handleSelectProject(p.id)} style={{ ...(styles.projectCard), ...(active ? styles.projectCardActive : {}) }} title={p.startDate ?? undefined}>

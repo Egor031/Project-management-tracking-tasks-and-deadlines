@@ -2,10 +2,12 @@
 export interface Project {
   id: string;
   name: string;
+  description?: string; // <- добавлено
   startDate?: string; // ISO YYYY-MM-DD
   createdAt: string; // ISO
   ownerEmail: string;
 }
+
 
 const PREFIX = "app_projects_"; // ключ в localStorage: app_projects_{email}
 
