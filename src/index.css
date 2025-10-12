@@ -12,3 +12,7 @@ code {
     monospace;
 }
 
+/* src/index.css */
+*, *::before, *::after {
+  box-sizing: border-box;
+}
