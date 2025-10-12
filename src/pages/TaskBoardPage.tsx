@@ -1,8 +1,15 @@
 // src/pages/TaskBoardPage.tsx
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useAuth } from "../context/AuthContext";
-import { Project, getProjectsForUser, createProjectForUser, deleteProjectForUser } from "../services/projectService";
-import { GanttTask, getTasksForProject, createTaskForProject, updateTaskForProject, deleteTaskForProject, reorderTasksForProject } from "../services/taskService";
+import { Project, getProjectsForUser, createProjectForUser, deleteProjectForUser, findProjectById } from "../services/projectService";
+import {
+  GanttTask,
+  getTasksForProject,
+  createTaskForProject,
+  updateTaskForProject,
+  deleteTaskForProject,
+  reorderTasksForProject
+} from "../services/taskService";
 import TaskModal from "../components/TaskModal";
 import GanttChart from "../components/GanttChart";
 import { DragDropContext, DropResult } from "@hello-pangea/dnd";
@@ -35,6 +42,9 @@ export default function TaskBoardPage() {
   const [showTaskModal, setShowTaskModal] = useState(false);
   const [taskModalMode, setTaskModalMode] = useState<"create" | "edit">("create");
   const [editingTask, setEditingTask] = useState<GanttTask | null>(null);
+
+  // файл импорта
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!user) return;
@@ -83,7 +93,6 @@ export default function TaskBoardPage() {
   const handleSaveTask = async (payload: { title: string; startDate: string; endDate: string; assignees: string[] }) => {
     if (!selectedProjectId) return;
     if (taskModalMode === "create") {
-      // убрали createdAt из аргумента — createTaskForProject сам добавит id/createdAt
       const t = createTaskForProject(selectedProjectId, { title: payload.title, startDate: payload.startDate, endDate: payload.endDate, assignees: payload.assignees, order: tasks.length });
       const next = [...tasks, t];
       setTasks(next);
@@ -119,6 +128,97 @@ export default function TaskBoardPage() {
 
   const selectedProject = projects.find(p => p.id === selectedProjectId) ?? null;
 
+  // ----------------- EXPORT / IMPORT -----------------
+  const handleExportProject = () => {
+    if (!selectedProjectId || !user) {
+      alert("Выберите проект для экспорта.");
+      return;
+    }
+    const proj = findProjectById(user.email, selectedProjectId);
+    if (!proj) {
+      alert("Проект не найден.");
+      return;
+    }
+    const projTasks = getTasksForProject(selectedProjectId);
+    const payload = {
+      project: proj,
+      tasks: projTasks
+    };
+    const json = JSON.stringify(payload, null, 2);
+    const blob = new Blob([json], { type: "application/json" });
+    const filename = `${proj.name.replace(/\s+/g, "_")}_${new Date().toISOString().slice(0,19).replace(/[:T]/g,'-')}.json`;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportClick = () => {
+    // trigger file input
+    fileInputRef.current?.click();
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      // basic validation
+      if (!parsed || typeof parsed !== "object" || !parsed.project || !Array.isArray(parsed.tasks)) {
+        alert("Неверный формат файла. Ожидается { project, tasks }.");
+        e.target.value = "";
+        return;
+      }
+      if (!user) {
+        alert("Пользователь не найден.");
+        e.target.value = "";
+        return;
+      }
+      // create new project for this user (preserve name and startDate)
+      const importProj = parsed.project as Partial<Project>;
+      const newProj = createProjectForUser(user.email, importProj.name ?? "Imported project", importProj.startDate ?? undefined);
+      // create tasks
+      const importedTasks = parsed.tasks as any[];
+      // ensure tasks are in proper order if 'order' exists, else keep array order
+      const sorted = importedTasks.slice().sort((a,b) => {
+        const ao = typeof a.order === "number" ? a.order : 0;
+        const bo = typeof b.order === "number" ? b.order : 0;
+        return ao - bo;
+      });
+      sorted.forEach((t, idx) => {
+        // map fields, be tolerant to missing fields
+        const title = String(t.title ?? "Untitled task");
+const startDate = String(t.startDate ?? new Date().toISOString().slice(0,10));
+const endDate = String(t.endDate ?? startDate);
+const assignees = Array.isArray(t.assignees)
+  ? t.assignees.map((x: any) => String(x))
+  : (typeof t.assignees === "string"
+      ? t.assignees.split(",").map((s: string) => s.trim()).filter(Boolean)
+      : []);
+createTaskForProject(newProj.id, { title, startDate, endDate, assignees, order: idx });
+
+      });
+      // refresh list of projects and select the newly imported one
+      const updated = getProjectsForUser(user.email);
+      setProjects(updated);
+      setSelectedProjectId(newProj.id);
+      alert(`Проект "${newProj.name}" успешно импортирован.`);
+    } catch (err: any) {
+      console.error(err);
+      alert("Ошибка при импорте файла: " + (err?.message ?? String(err)));
+    } finally {
+      // reset input so the same file can be chosen again later
+      if (e.target) e.target.value = "";
+    }
+  };
+
+  // -----------------------------------------------------
+
   return (
     <div style={styles.container}>
       {/* Header */}
@@ -133,8 +233,13 @@ export default function TaskBoardPage() {
           <button style={{ ...styles.smallBtn, background: "#eef2ff" }}>Фильтры</button>
 
           {selectedProject && (
-            <button onClick={openCreateTask} style={{ ...styles.smallBtn, background: "#10b981", color: "white", marginLeft: 8 }}>Добавить задачу</button>
+            <>
+              <button onClick={openCreateTask} style={{ ...styles.smallBtn, background: "#10b981", color: "white", marginLeft: 8 }}>Добавить задачу</button>
+              <button onClick={handleExportProject} style={{ ...styles.smallBtn, background: "#2563eb", color: "white", marginLeft: 8 }}>Экспорт проекта</button>
+            </>
           )}
+
+          <button onClick={handleImportClick} style={{ ...styles.smallBtn, background: "#f3f4f6", marginLeft: 8 }}>Импорт проекта</button>
 
           <div style={{ width: 1, height: 28, background: "rgba(255,255,255,0.08)", margin: "0 8px" }} />
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -217,6 +322,9 @@ export default function TaskBoardPage() {
         onSave={handleSaveTask}
         onDelete={handleDeleteTask}
       />
+
+      {/* Hidden file input for import */}
+      <input ref={fileInputRef} type="file" accept=".json,application/json" style={{ display: "none" }} onChange={handleImportFile} />
     </div>
   );
 }
