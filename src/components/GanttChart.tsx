@@ -36,14 +36,15 @@ export default function GanttChart({
     if (!maxDate || e > maxDate) maxDate = e;
   });
 
-  if (chartStart) {
-    const cs = toDate(chartStart);
-    if (!minDate || cs < minDate) minDate = cs;
-  }
-  if (chartEnd) {
-    const ce = toDate(chartEnd);
-    if (!maxDate || ce > maxDate) maxDate = ce;
-  }
+if (chartStart) {
+  const cs = toDate(chartStart);
+  if (!minDate || +cs < +minDate) minDate = cs;
+}
+if (chartEnd) {
+  const ce = toDate(chartEnd);
+  if (!maxDate || +ce > +maxDate) maxDate = ce;
+}
+
 
   if (!minDate || !maxDate) {
     minDate = new Date();
